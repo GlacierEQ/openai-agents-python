@@ -29,7 +29,9 @@ async def test_extra_headers_passed_to_openai_responses_model():
                         "input_tokens": 0,
                         "output_tokens": 0,
                         "total_tokens": 0,
-                        "input_tokens_details": InputTokensDetails(cached_tokens=0),
+                        "input_tokens_details": InputTokensDetails.model_validate(
+                            {"cache_write_tokens": 0, "cached_tokens": 0}
+                        ),
                         "output_tokens_details": OutputTokensDetails(reasoning_tokens=0),
                     },
                 )()
@@ -95,6 +97,7 @@ async def test_extra_headers_passed_to_openai_client():
         handoffs=[],
         tracing=ModelTracing.DISABLED,
         previous_response_id=None,
+        conversation_id=None,
     )
     assert "extra_headers" in called_kwargs
     assert called_kwargs["extra_headers"]["X-Test-Header"] == "test-value"

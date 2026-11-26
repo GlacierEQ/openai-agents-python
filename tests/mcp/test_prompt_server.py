@@ -1,18 +1,25 @@
 from typing import Any
 
 import pytest
+from mcp.types import ListResourcesResult, ReadResourceResult
 
 from agents import Agent, Runner
-from agents.mcp import MCPServer
+from agents.mcp import MCPServer, MCPToolMetaResolver
+from agents.testing import ScriptedModel
 
-from ..fake_model import FakeModel
 from ..test_responses import get_text_message
+from .model_compat import ListResourceTemplatesResult
 
 
 class FakeMCPPromptServer(MCPServer):
     """Fake MCP server for testing prompt functionality"""
 
-    def __init__(self, server_name: str = "fake_prompt_server"):
+    def __init__(
+        self,
+        server_name: str = "fake_prompt_server",
+        tool_meta_resolver: MCPToolMetaResolver | None = None,
+    ):
+        super().__init__(tool_meta_resolver=tool_meta_resolver)
         self.prompts: list[Any] = []
         self.prompt_results: dict[str, str] = {}
         self._server_name = server_name
@@ -63,8 +70,24 @@ class FakeMCPPromptServer(MCPServer):
     async def list_tools(self, run_context=None, agent=None):
         return []
 
-    async def call_tool(self, tool_name: str, arguments: dict[str, Any] | None = None):
+    async def call_tool(
+        self,
+        tool_name: str,
+        arguments: dict[str, Any] | None = None,
+        meta: dict[str, Any] | None = None,
+    ):
         raise NotImplementedError("This fake server doesn't support tools")
+
+    async def list_resources(self, cursor: str | None = None) -> ListResourcesResult:
+        return ListResourcesResult(resources=[])
+
+    async def list_resource_templates(
+        self, cursor: str | None = None
+    ) -> ListResourceTemplatesResult:
+        return ListResourceTemplatesResult(resourceTemplates=[])
+
+    async def read_resource(self, uri: str) -> ReadResourceResult:
+        return ReadResourceResult(contents=[])
 
     @property
     def name(self) -> str:
@@ -83,6 +106,7 @@ async def test_list_prompts():
 
     assert len(result.prompts) == 1
     assert result.prompts[0].name == "generate_code_review_instructions"
+    assert result.prompts[0].description is not None
     assert "code review" in result.prompts[0].description
 
 
@@ -149,13 +173,11 @@ async def test_agent_with_prompt_instructions():
     instructions = prompt_result.messages[0].content.text
 
     # Create agent with prompt-generated instructions
-    model = FakeModel()
+    model = ScriptedModel()
     agent = Agent(name="prompt_agent", instructions=instructions, model=model, mcp_servers=[server])
 
     # Mock model response
-    model.add_multiple_turn_outputs(
-        [[get_text_message("Code analysis complete. Found security vulnerability.")]]
-    )
+    model.extend([[get_text_message("Code analysis complete. Found security vulnerability.")]])
 
     # Run the agent
     result = await Runner.run(agent, input="Review this code: def unsafe_exec(cmd): os.system(cmd)")
@@ -187,12 +209,12 @@ async def test_agent_with_prompt_instructions_streaming(streaming: bool):
     instructions = prompt_result.messages[0].content.text
 
     # Create agent
-    model = FakeModel()
+    model = ScriptedModel()
     agent = Agent(
         name="streaming_prompt_agent", instructions=instructions, model=model, mcp_servers=[server]
     )
 
-    model.add_multiple_turn_outputs([[get_text_message("Security analysis complete.")]])
+    model.extend([[get_text_message("Security analysis complete.")]])
 
     if streaming:
         streaming_result = Runner.run_streamed(agent, input="Review code")

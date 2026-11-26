@@ -20,13 +20,13 @@ async def run(mcp_server: MCPServer):
     print(result.final_output)
 
     # Ask about books
-    message = "What is my #1 favorite book?"
+    message = "Read favorite_books.txt and tell me my #1 favorite book."
     print(f"\n\nRunning: {message}")
     result = await Runner.run(starting_agent=agent, input=message)
     print(result.final_output)
 
     # Ask a question that reads then reasons.
-    message = "Look at my favorite songs. Suggest one new song that I might like."
+    message = "Read favorite_songs.txt and suggest one new song that I might like."
     print(f"\n\nRunning: {message}")
     result = await Runner.run(starting_agent=agent, input=message)
     print(result.final_output)
@@ -45,7 +45,7 @@ async def main():
     ) as server:
         trace_id = gen_trace_id()
         with trace(workflow_name="MCP Filesystem Example", trace_id=trace_id):
-            print(f"View trace: https://platform.openai.com/traces/trace?trace_id={trace_id}\n")
+            print(f"View trace: https://platform.openai.com/logs/trace?trace_id={trace_id}\n")
             await run(server)
 
 

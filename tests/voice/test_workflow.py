@@ -1,25 +1,14 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
-from typing import Any
 
 import pytest
 from inline_snapshot import snapshot
-from openai.types.responses import ResponseCompletedEvent
-from openai.types.responses.response_text_delta_event import ResponseTextDeltaEvent
 
-from agents import Agent, Model, ModelSettings, ModelTracing, Tool
-from agents.agent_output import AgentOutputSchemaBase
-from agents.handoffs import Handoff
-from agents.items import (
-    ModelResponse,
-    TResponseInputItem,
-    TResponseOutputItem,
-    TResponseStreamEvent,
-)
+from agents import Agent, RunContextWrapper
+from agents.decorators import tool
+from agents.testing import ScriptedModel
 
-from ..fake_model import get_response_obj
 from ..test_responses import get_function_tool, get_function_tool_call, get_text_message
 
 try:
@@ -29,77 +18,10 @@ except ImportError:
     pass
 
 
-class FakeStreamingModel(Model):
-    def __init__(self):
-        self.turn_outputs: list[list[TResponseOutputItem]] = []
-
-    def set_next_output(self, output: list[TResponseOutputItem]):
-        self.turn_outputs.append(output)
-
-    def add_multiple_turn_outputs(self, outputs: list[list[TResponseOutputItem]]):
-        self.turn_outputs.extend(outputs)
-
-    def get_next_output(self) -> list[TResponseOutputItem]:
-        if not self.turn_outputs:
-            return []
-        return self.turn_outputs.pop(0)
-
-    async def get_response(
-        self,
-        system_instructions: str | None,
-        input: str | list[TResponseInputItem],
-        model_settings: ModelSettings,
-        tools: list[Tool],
-        output_schema: AgentOutputSchemaBase | None,
-        handoffs: list[Handoff],
-        tracing: ModelTracing,
-        *,
-        previous_response_id: str | None,
-        prompt: Any | None,
-    ) -> ModelResponse:
-        raise NotImplementedError("Not implemented")
-
-    async def stream_response(
-        self,
-        system_instructions: str | None,
-        input: str | list[TResponseInputItem],
-        model_settings: ModelSettings,
-        tools: list[Tool],
-        output_schema: AgentOutputSchemaBase | None,
-        handoffs: list[Handoff],
-        tracing: ModelTracing,
-        *,
-        previous_response_id: str | None,
-        prompt: Any | None,
-    ) -> AsyncIterator[TResponseStreamEvent]:
-        output = self.get_next_output()
-        for item in output:
-            if (
-                item.type == "message"
-                and len(item.content) == 1
-                and item.content[0].type == "output_text"
-            ):
-                yield ResponseTextDeltaEvent(
-                    content_index=0,
-                    delta=item.content[0].text,
-                    type="response.output_text.delta",
-                    output_index=0,
-                    item_id=item.id,
-                    sequence_number=0,
-                    logprobs=[],
-                )
-
-        yield ResponseCompletedEvent(
-            type="response.completed",
-            response=get_response_obj(output),
-            sequence_number=1,
-        )
-
-
 @pytest.mark.asyncio
 async def test_single_agent_workflow(monkeypatch) -> None:
-    model = FakeStreamingModel()
-    model.add_multiple_turn_outputs(
+    model = ScriptedModel()
+    model.extend(
         [
             # First turn: a message and a tool call
             [
@@ -137,15 +59,23 @@ async def test_single_agent_workflow(monkeypatch) -> None:
             },
             {
                 "id": "1",
-                "content": [{"annotations": [], "text": "a_message", "type": "output_text"}],
+                "content": [
+                    {"annotations": [], "logprobs": [], "text": "a_message", "type": "output_text"}
+                ],
                 "role": "assistant",
                 "status": "completed",
                 "type": "message",
             },
-            {"call_id": "2", "output": "tool_result", "type": "function_call_output"},
+            {
+                "call_id": "2",
+                "output": "tool_result",
+                "type": "function_call_output",
+            },
             {
                 "id": "1",
-                "content": [{"annotations": [], "text": "done", "type": "output_text"}],
+                "content": [
+                    {"annotations": [], "logprobs": [], "text": "done", "type": "output_text"}
+                ],
                 "role": "assistant",
                 "status": "completed",
                 "type": "message",
@@ -154,7 +84,7 @@ async def test_single_agent_workflow(monkeypatch) -> None:
     )
     assert workflow._current_agent == agent
 
-    model.set_next_output([get_text_message("done_2")])
+    model.enqueue([get_text_message("done_2")])
 
     # Run it again with a new transcription to make sure the input history is updated
     output = []
@@ -173,15 +103,23 @@ async def test_single_agent_workflow(monkeypatch) -> None:
             },
             {
                 "id": "1",
-                "content": [{"annotations": [], "text": "a_message", "type": "output_text"}],
+                "content": [
+                    {"annotations": [], "logprobs": [], "text": "a_message", "type": "output_text"}
+                ],
                 "role": "assistant",
                 "status": "completed",
                 "type": "message",
             },
-            {"call_id": "2", "output": "tool_result", "type": "function_call_output"},
+            {
+                "call_id": "2",
+                "output": "tool_result",
+                "type": "function_call_output",
+            },
             {
                 "id": "1",
-                "content": [{"annotations": [], "text": "done", "type": "output_text"}],
+                "content": [
+                    {"annotations": [], "logprobs": [], "text": "done", "type": "output_text"}
+                ],
                 "role": "assistant",
                 "status": "completed",
                 "type": "message",
@@ -189,7 +127,9 @@ async def test_single_agent_workflow(monkeypatch) -> None:
             {"role": "user", "content": "transcription_2"},
             {
                 "id": "1",
-                "content": [{"annotations": [], "text": "done_2", "type": "output_text"}],
+                "content": [
+                    {"annotations": [], "logprobs": [], "text": "done_2", "type": "output_text"}
+                ],
                 "role": "assistant",
                 "status": "completed",
                 "type": "message",
@@ -197,3 +137,35 @@ async def test_single_agent_workflow(monkeypatch) -> None:
         ]
     )
     assert workflow._current_agent == agent
+
+
+@pytest.mark.asyncio
+async def test_single_agent_workflow_forwards_context_on_every_turn() -> None:
+    @tool
+    def read_user_id(ctx: RunContextWrapper[dict[str, str]]) -> str:
+        """Return the current user ID."""
+        return ctx.context["user_id"]
+
+    model = ScriptedModel()
+    model.extend(
+        [
+            [get_function_tool_call("read_user_id", "{}", call_id="context_call_1")],
+            [get_text_message("first turn done")],
+            [get_function_tool_call("read_user_id", "{}", call_id="context_call_2")],
+            [get_text_message("second turn done")],
+        ]
+    )
+    agent = Agent("context_agent", model=model, tools=[read_user_id])
+    workflow = SingleAgentVoiceWorkflow(agent, context={"user_id": "user-123"})
+
+    first_output = [chunk async for chunk in workflow.run("first transcription")]
+    second_output = [chunk async for chunk in workflow.run("second transcription")]
+
+    assert first_output == ["first turn done"]
+    assert second_output == ["second turn done"]
+    tool_outputs = [
+        item["output"]
+        for item in workflow._input_history
+        if item.get("type") == "function_call_output"
+    ]
+    assert tool_outputs == ["user-123", "user-123"]

@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ..logger import logger
+from .config import TracingConfig
 from .setup import get_trace_provider
 from .span_data import (
     AgentSpanData,
@@ -16,7 +17,9 @@ from .span_data import (
     ResponseSpanData,
     SpeechGroupSpanData,
     SpeechSpanData,
+    TaskSpanData,
     TranscriptionSpanData,
+    TurnSpanData,
 )
 from .spans import Span
 from .traces import Trace
@@ -30,6 +33,7 @@ def trace(
     trace_id: str | None = None,
     group_id: str | None = None,
     metadata: dict[str, Any] | None = None,
+    tracing: TracingConfig | None = None,
     disabled: bool = False,
 ) -> Trace:
     """
@@ -50,13 +54,14 @@ def trace(
         group_id: Optional grouping identifier to link multiple traces from the same conversation
             or process. For instance, you might use a chat thread ID.
         metadata: Optional dictionary of additional metadata to attach to the trace.
+        tracing: Optional tracing configuration for exporting this trace.
         disabled: If True, we will return a Trace but the Trace will not be recorded.
 
     Returns:
         The newly created trace object.
     """
     current_trace = get_trace_provider().get_current_trace()
-    if current_trace:
+    if current_trace is not None:
         logger.warning(
             "Trace already exists. Creating a new trace, but this is probably a mistake."
         )
@@ -66,6 +71,7 @@ def trace(
         trace_id=trace_id,
         group_id=group_id,
         metadata=metadata,
+        tracing=tracing,
         disabled=disabled,
     )
 
@@ -115,6 +121,37 @@ def agent_span(
     )
 
 
+def task_span(
+    name: str,
+    span_id: str | None = None,
+    parent: Trace | Span[Any] | None = None,
+    disabled: bool = False,
+) -> Span[TaskSpanData]:
+    """Create a new task span. This represents one top-level Runner invocation."""
+    return get_trace_provider().create_span(
+        span_data=TaskSpanData(name=name),
+        span_id=span_id,
+        parent=parent,
+        disabled=disabled,
+    )
+
+
+def turn_span(
+    turn: int,
+    agent_name: str,
+    span_id: str | None = None,
+    parent: Trace | Span[Any] | None = None,
+    disabled: bool = False,
+) -> Span[TurnSpanData]:
+    """Create a new turn span. This represents one agent loop turn."""
+    return get_trace_provider().create_span(
+        span_data=TurnSpanData(turn=turn, agent_name=agent_name),
+        span_id=span_id,
+        parent=parent,
+        disabled=disabled,
+    )
+
+
 def function_span(
     name: str,
     input: str | None = None,
@@ -157,6 +194,7 @@ def generation_span(
     span_id: str | None = None,
     parent: Trace | Span[Any] | None = None,
     disabled: bool = False,
+    tools: Sequence[Mapping[str, Any]] | None = None,
 ) -> Span[GenerationSpanData]:
     """Create a new generation span. The span will not be started automatically, you should either
     do `with generation_span() ...` or call `span.start()` + `span.finish()` manually.
@@ -171,6 +209,7 @@ def generation_span(
         output: The sequence of output messages received from the model.
         model: The model identifier used for the generation.
         model_config: The model configuration (hyperparameters) used.
+        tools: The SDK-converted tool definitions offered for this generation, including handoffs.
         usage: A dictionary of usage information (input tokens, output tokens, etc.).
         span_id: The ID of the span. Optional. If not provided, we will generate an ID. We
             recommend using `util.gen_span_id()` to generate a span ID, to guarantee that IDs are
@@ -189,6 +228,7 @@ def generation_span(
             model=model,
             model_config=model_config,
             usage=usage,
+            tools=tools,
         ),
         span_id=span_id,
         parent=parent,

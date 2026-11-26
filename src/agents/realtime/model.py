@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import abc
-from typing import Callable
+from collections.abc import Callable
 
 from typing_extensions import NotRequired, TypedDict
 
@@ -118,6 +118,12 @@ class RealtimeModelConfig(TypedDict):
     the OpenAI Realtime model will use the default OpenAI WebSocket URL.
     """
 
+    headers: NotRequired[dict[str, str]]
+    """The headers to use when connecting. If unset, the model will use a sane default.
+    Note that, when you set this, authorization header won't be set under the hood.
+    e.g., {"api-key": "your api key here"} for Azure OpenAI Realtime WebSocket connections.
+    """
+
     initial_model_settings: NotRequired[RealtimeSessionModelSettings]
     """The initial model settings to use when connecting."""
 
@@ -131,6 +137,14 @@ class RealtimeModelConfig(TypedDict):
     that audio is played back immediately at realtime speed. But in scenarios like phone calls or
     other remote interactions, you can set a playback tracker that lets the model know when audio
     is played to the user.
+    """
+
+    call_id: NotRequired[str]
+    """Attach to an existing realtime call instead of creating a new session.
+
+    When provided, the transport connects using the `call_id` query string parameter rather than a
+    model name. In this repository, the shipped example for this flow is SIP via the Realtime
+    Calls API.
     """
 
 
@@ -156,6 +170,25 @@ class RealtimeModel(abc.ABC):
     async def send_event(self, event: RealtimeModelSendEvent) -> None:
         """Send an event to the model."""
         pass
+
+    async def send_event_if(
+        self, event: RealtimeModelSendEvent, send_if: Callable[[], bool]
+    ) -> bool:
+        """Conditionally send an event at the transport's commit boundary.
+
+        Custom transports that support conditional sends must override this method and recheck or
+        serialize ``send_if`` at their actual event commit boundary. The default returns ``False``
+        without calling ``send_event`` because a separate check before that await is not atomic.
+
+        Returns:
+            ``True`` if the event was committed, or ``False`` if the condition became false or the
+            transport does not implement conditional sends.
+        """
+        return False
+
+    def _retire_response_audio(self, response_id: str) -> None:
+        """Release model-owned response audio indexes after session guardrails settle."""
+        return None
 
     @abc.abstractmethod
     async def close(self) -> None:
